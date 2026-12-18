@@ -1,0 +1,27 @@
+<style>
+  #title-block-header.paper-title { text-align: center; margin-bottom: 2rem; }
+  .paper-title .title { margin-bottom: 0.75rem; }
+  .paper-title .paper-authors { font-size: 1.15rem; margin-bottom: 0.5rem; }
+  .paper-title .paper-affiliations { list-style: none; padding: 0; margin-bottom: 0.75rem; font-size: 0.95rem; }
+  .paper-title .paper-date, .paper-title .paper-corresponding { font-size: 0.95rem; margin-bottom: 0.25rem; }
+</style>
+<header id="title-block-header" class="quarto-title-block paper-title">
+<h1 class="title">$title$</h1>
+$if(subtitle)$
+<p class="subtitle lead">$subtitle$</p>
+$endif$
+<p class="paper-authors">$for(by-author)$$it.name.literal$<sup>$for(it.affiliations)$$it.number$$sep$,$endfor$$if(it.attributes.corresponding)$*$endif$</sup>$sep$, $endfor$</p>
+<ol class="paper-affiliations">
+$for(by-affiliation)$
+<li><sup>$it.number$</sup> $if(it.department)$$it.department$, $endif$$it.name$</li>
+$endfor$
+</ol>
+$if(date)$
+<p class="paper-date">$date$</p>
+$endif$
+$for(by-author)$
+$if(it.attributes.corresponding)$
+<p class="paper-corresponding">*Corresponding author: <a href="mailto:$it.email$">$it.email$</a></p>
+$endif$
+$endfor$
+</header>

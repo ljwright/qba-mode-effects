@@ -1,0 +1,26 @@
+File: 01_data_cleaning.R
+  Description: Script used to create the cleaned version of the Next Steps Age 25y data (next_steps.Rds)and NCDS data (nods.Rds).
+
+File: 02_paper_items.R
+  Description: Script used to perform and present (e.g., plots) the worked examples in the manuscript.
+
+File: Mode Effects QBA Walkthrough.Rproj
+  Description: R Project file. Double clicking this will open RStudio (if installed) and set the working directory to the current folder.
+ 
+File: ncds.Rds
+  Description: Cleaned version of NCDS Age 50-55y data used in the QBA walkthrough.
+  
+File: next_steps.Rds
+  Description: Cleaned version of Next Steps Age 25y data used in the QBA walkthrough.
+  
+File: walkthrough.html
+  Description: .html file containing the QBA walkthrough.
+  
+File: walkthrough.qmd
+  Description: Quarto document used to create walkthrough.html. Opening this in RStudio will allow you to run the code in the .html file.
+  
+Folder: images/
+  Description: Images used in the walkthrough.html and the reporting of the worked examples in the main manuscript
+
+Folder: walkthrough_files/
+  Description: Files used to render the walkthrough.html

@@ -1,0 +1,30 @@
+# Data: never upload (cleaned cohort extracts and any raw files)
+*.Rds
+*.rds
+*.RData
+*.Rdata
+*.rda
+*.dta
+*.sav
+*.tab
+*.csv
+*.parquet
+
+# Local settings and secrets (contain absolute file paths)
+.Renviron
+.Rprofile
+.Rhistory
+.Rproj.user/
+.httr-oauth
+
+# Knitr/Quarto caches and build artefacts
+walkthrough_cache/
+*_cache/
+.quarto/
+/.luarc.json
+
+# OS / editor clutter
+.DS_Store
+Thumbs.db
+~$*
+*.tmp

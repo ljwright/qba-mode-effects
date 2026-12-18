@@ -1,0 +1,1114 @@
+---
+title: "Quantitative Bias Analysis for Handling Mode Effects: Walkthrough"
+author: 
+  - name: "Liam Wright"
+    email: liam.wright@ucl.ac.uk
+    affiliations:
+      - ref: ucl
+  - name: "Georgia D. Tomova"
+    affiliations:
+      - ref: ucl
+  - name: "Jose Pina-Sánchez"
+    affiliations:
+      - ref: leeds
+  - name: "Richard J. Silverwood"
+    affiliations:
+      - ref: ucl
+affiliations:
+  - id: ucl
+    name: University College London
+    department: Centre for Longitudinal Studies
+  - id: leeds
+    name: University of Leeds
+    department: School of Law  
+number-sections: true
+date: 2026-11-18
+date-format: "D MMMM YYYY"
+bibliography: packages.bib
+csl: https://www.zotero.org/styles/apa
+nocite: |
+  @*
+execute:
+  cache: true
+knitr:
+  opts_chunk:
+    autodep: true
+format:
+  html:
+    template-partials:
+      - title-block.html
+    include-in-header:
+      text: |
+        <style>
+          main.content p, main.content li {
+            text-align: justify;
+            hyphens: manual;
+            text-wrap: pretty;
+          }
+          #title-block-header p, #title-block-header li {
+            text-align: center;
+          }
+          .cell-output-stdout, .cell-output-stderr,
+          .cell-output-display:has(> table) {
+            position: relative;
+            margin: 0.35rem 0 1rem;
+            padding: 0.9rem 1rem 0.5rem;
+            border: 1px solid #d0d7de;
+            border-radius: 6px;
+            background: #ffffff;
+          }
+          .cell-output-stdout::before, .cell-output-stderr::before,
+          .cell-output-display:has(> table)::before {
+            content: "Output";
+            position: absolute;
+            top: -0.6rem;
+            left: 0.75rem;
+            padding: 0 0.35rem;
+            background: #ffffff;
+            font-size: 0.7rem;
+            font-weight: 600;
+            letter-spacing: 0.06em;
+            text-transform: uppercase;
+            color: #6a737d;
+          }
+          .cell-output-stdout pre, .cell-output-stderr pre {
+            margin: 0;
+            color: #24292f;
+          }
+          .cell-output-display:has(> table) {
+            overflow-x: visible !important;
+          }
+          .cell-output-display:has(> table) > table {
+            display: block;
+            overflow-x: auto;
+          }
+          .cell-output-display:has(> table) > table:last-child {
+            margin-bottom: 0;
+          }
+          div.sourceCode.cell-code {
+            position: relative;
+            overflow: visible;
+            margin: 1.25rem 0 1rem;
+            padding: 0.4rem 0 0;
+            border: 1px solid #d0d7de;
+            border-radius: 6px;
+            background: #f1f3f5;
+          }
+          div.sourceCode.cell-code::before {
+            content: "Code";
+            position: absolute;
+            top: -0.6rem;
+            left: 0.75rem;
+            z-index: 1;
+            padding: 0 0.35rem;
+            background: linear-gradient(to bottom, #ffffff 0.6rem, #f1f3f5 0.6rem);
+            font-size: 0.7rem;
+            font-weight: 600;
+            letter-spacing: 0.06em;
+            text-transform: uppercase;
+            color: #6a737d;
+          }
+          div.sourceCode.cell-code pre.sourceCode {
+            margin: 0;
+            background: transparent;
+            overflow-x: auto;
+          }
+          main.content .csl-entry p {
+            margin: 0;
+            text-align: left;
+          }
+          main.content .csl-bib-body {
+            margin-bottom: 1rem;
+          }
+        </style>
+    toc: true
+---
+
+## Introduction
+
+In this document, we provide a walkthrough of three Quantitative Bias Analysis (QBA) methods for handling mode effects in mixed-mode survey data: counterfactual simulation, which adapts the sensitivity analysis of [Gallop & Weschle (2019)](https://doi.org/10.1017/psrm.2016.53); misclassification simulation extrapolation (MC-SIMEX; [Küchenhoff et al., 2006](https://doi.org/10.1111/j.1541-0420.2005.00396.x)); and [VanderWeele & Li (2019)](https://doi.org/10.1093/aje/kwz133)-type simple sensitivity analysis.
+
+We show (annotated) `R` code used to perform the QBA. QBA analyses for mode effects are usually bespoke. General-purpose `R` packages exist – for example, `episensr` for the bias analyses in [Fox et al. (2021)](https://doi.org/10.1007/978-3-030-82673-4), `simex` for MC-SIMEX, and `EValue` for [VanderWeele & Li (2019)](https://doi.org/10.1093/aje/kwz133)-type bounds – but none is designed for mode effects, so we write our own code and have tried to keep it as simple as possible.
+
+`R` is open-source software and functionality can be added by installing packages (sets of functions and data). We use the `tidyverse` ecosystem of packages as these are written in a cohesive and easy-to-follow way. If you are new to `R` (or the `tidyverse`) and would like to learn more, please see Hadley Wickham and colleagues' free online book, [R for Data Science](https://r4ds.hadley.nz/).
+
+The packages we use are:
+
+```{r}
+#| warning: false
+#| cache: false
+# install.packages(c("tidyverse", "skimr", "janitor", "expm", "AER")) # Uncomment if you need to install
+
+library(tidyverse) # For data manipulations
+library(broom) # For extracting regression results into data.frames
+library(skimr) # For data overviews
+library(janitor) # For cross tabulations
+library(glue) # For constructing strings
+library(expm) # For matrix exponentiation (used in MC-SIMEX)
+library(MASS) # For creating correlated random variables
+library(AER) # To perform instrumental variables regression
+
+select <- dplyr::select # To ensure correct select() function called below, rather than MASS::select()
+```
+
+This walkthrough was written using [Quarto](https://quarto.org/docs/get-started/hello/rstudio.html), a [literate programming](https://en.wikipedia.org/wiki/Literate_programming) format. The underlying `.qmd` file and other code is available on [GitHub](https://github.com/ljwright/qba-mode-effects). The (raw) data we use can be downloaded from the UK Data Service. Links to the data are provided in @sec-data-software
+
+## Counterfactual Simulation
+
+### Empirical Example
+
+To demonstrate the counterfactual simulation method, we use data from the Age 50y and 55y waves of the [National Child Development Study (NCDS)](http://doi.org/10.5255/UKDA-Series-2000032). The NCDS is a longitudinal cohort study of all children born in England, Scotland and Wales in a single week of March 1958. For a cohort profile, see [Power & Elliott (2006)](https://doi.org/10.1093/ije/dyi183).
+
+The Age 50y wave used a single (in-person) mode design, while the Age 55y waves used a web → telephone sequential mixed-mode design. Also, embedded within the Age 55y survey was a mixed-mode experiment where a subsample of cohort members were randomly allocated to a telephone-only survey. Data from this experiment has previously been analysed by [Goodman et al. (2022)](https://doi.org/10.1111/rssa.12786) to estimate (web vs. telephone) mode effects.
+
+We use the experiment here to account for mode effects treating experimental assignment as an instrumental variable (IV) nudging cohort members to respond via web instead of telephone. Unlike the standard regression indicator method, this should not be biased by mode selection (a few assumptions permitting) - see [Goodman et al. (2022)](https://doi.org/10.1111/rssa.12786) for assumptions behind this analysis. Using the experiment gives us a yardstick against which we can compare results from the counterfactual simulation QBA. In general, such an experiment is unlikely to be available within a mixed-mode survey, but it is useful here to show the performance of the counterfactual simulation.
+
+We use the NCDS data to assess the association between home computer use at Age 50y and self-rated financial security at Age 55y. The question is descriptive. Bias here means a difference from the association that would have been observed had everyone responded by the same mode. Home computer use is captured in a single variable, `comp_use_50` (binary; 2+ times per week vs. less), whereas for financial situation, we have two variables:
+
+- `finance_situation_55`, a continuous variable (range: 1-5) with higher values indicating greater financial security
+
+- `finance_difficulty_55`, a dichotomized version of `finance_situation_55` (1 = just about getting by/having difficulties, 0 = doing alright/comfortable). **Note the reverse coding.**
+
+Having two versions of the variable will allow us to show how counterfactual simulation works for continuous and binary variables.
+
+Our assumptions about the data are embedded in the Causal Directed Acyclic Graph (DAG) in @fig-ncds-dag; for more on using DAGs to represent mixed-mode survey data, see [Tomova et al. (2026a)](https://doi.org/10.1093/aje/kwag017).
+
+![Causal Directed Acyclic Graph for Computer Use & Financial Security Analysis](images/ncds-dag.png){#fig-ncds-dag}
+
+We anticipated that (latent) computer use and financial security would be positively correlated due to unspecified common causes, `U` (e.g., professional occupation). We also expected computer use and financial security to be related to a higher likelihood of responding at Age 55y via web mode, the former perhaps due to preference/capability and the latter due to relation with early non-response. We further expected that measured financial security would be subject to a mode effect, such that individuals in the web mode would report lower financial security than they would if they had instead responded via telephone. On the other hand, (measured) computer use at Age 50y should not be subject to a mode effect as it was collected in a single (in-person) mode survey.
+
+An overview of the data is provided below. Aside from variables for financial security and computer use, there are variables for sex (`female_55`; binary: 0 = male, 1 = female), survey mode (`mode_tel_55`; binary: 0 = web, 1 = telephone) and experiment group assignment (`arm_tel_55`; binary: 0 = web → telephone sequential mixed-mode, 1 = telephone only).
+
+```{r}
+#| cache.extra: tools::md5sum("ncds.Rds")
+ncds <- readRDS("ncds.Rds") # Load dataset
+print(ncds, n = 6) # Show first six rows
+skim(ncds) # Provide overview of the data
+```
+
+Roughly 35% of the sample used telephone (i.e., `mode_tel_55 = 1`).
+
+Below, we show code to assess the level of mode selection according to computer use. Given we assume it is not subject to a mode effect, this is just the observed imbalance in the variable `comp_use_50` across modes.
+
+```{r}
+# The %>% operator is called a "pipe" and allows us to chain together multiple operations. 
+# ncds %>% tabyl(...) takes the ncds data.frame and uses it in the first argument of tabyl. 
+# To understand a chain of pipes, one can remove a pipe, run the code prior, and observe the output to understand how the intermediate steps build up.
+ncds %>% 
+  tabyl( # Cross-tabulation
+    comp_use_50, # Row variable
+    mode_tel_55, # Column variable
+    show_na = FALSE # Avoid displaying missing values
+  ) %>%
+  adorn_percentages("row") %>%  # Display as (row) percentages rather than Ns. 
+  adorn_title(
+    row_name = "comp_use_50",
+    col_name = "mode_tel_55"
+  )
+```
+
+A higher proportion of regular computer users responded via the web mode (i.e., `mode_tel_55 = 0`; 73% vs. 49% for non-regular computer users).
+
+Note, the above analysis and all subsequent analyses use respondents from both experimental arms so that each uses the same population required for the IV estimate. As 13% of these respondents were randomized to telephone-only, mode selection is weaker in this pooled sample than it would be in a mixed-mode survey without an embedded experiment.
+
+### Models Not (Appropriately) Accounting for Mixed-Mode Design
+
+We'll begin with counterfactual simulation using the continuous measure of financial situation, `finance_situation_55`. We will first estimate two models that, based on the DAG, should not adequately account for the mixed-mode design: specifically, (1) the bivariate association between the two variables and (2) the same association but further conditioning on mode. We'll estimate both with linear regression.
+
+Before doing so, in the following code, we create a simple helper function that will allow us to extract the useful statistics (coefficient, standard errors, etc.) from a regression model and place them in a `tibble` (a type of `data.frame` - a rectangular data structure).
+
+```{r}
+# Create a function, tidy_model, with two named arguments and further arguments passed to tidy()
+tidy_model <- function(model, term, ...){ 
+  # broom::tidy() extracts coefficient-level model results into a data.frame, and conf.int = TRUE adds confidence intervals
+  tidy(model, conf.int = TRUE, ...) %>%
+    filter(term == !!term) %>% # Retain the row corresponding to the coefficient of interest (i.e., the coefficient on computer use)
+    select(beta = estimate, # Retain and rename the columns we want. Not necessary to rename, but we have our biases.
+           se = std.error,
+           lci = conf.low, 
+           uci = conf.high)
+}
+```
+
+Let’s now run our first model.
+
+```{r}
+# Regression models in R using outcome ~ predictors "formula" notation
+raw_model <- lm(finance_situation_55 ~ comp_use_50, data = ncds) %>% 
+  tidy_model("comp_use_50")
+raw_model
+```
+
+```{r}
+#| include: false
+
+format_estimate <- function(res, dp = 2){
+  f <- function(x) formatC(x, format = "f", digits = dp)
+  glue("{f(res$beta)} (95% CI = {f(res$lci)}, {f(res$uci)})")
+}
+format_prop <- function(prop){
+  glue("{round(prop*100, 1)}%")
+}
+```
+
+Regular computer users have `r format_estimate(raw_model)` points reported higher financial security, on average.
+
+```{r}
+ind_model <- lm(finance_situation_55 ~ comp_use_50 + mode_tel_55, data = ncds) %>% 
+  tidy_model("comp_use_50")
+ind_model
+```
+
+Conditioning on mode, the association is `r format_estimate(ind_model)` points higher financial security, which is smaller than the bivariate association. However, given the DAG in @fig-ncds-dag, we expect both results to be biased by the mixed-mode survey design.
+
+### Accounting for Mixed-Mode using the Embedded Experiment
+
+Next, we use two-stage least squares (IV-2SLS) regression to condition upon mode using the experimental assignment as an instrumental variable. In effect, this allows us to use experimental assignment as an exogenous cause of mode of response and shouldn't generate collider bias.
+
+The model syntax here is slightly different. Exogenous variables (including the IV) are specified after the "`|`" operator), while endogenous variables are specified only before the "`|`" operator in the model formula.
+
+```{r}
+iv_model <- ivreg(finance_situation_55 ~ comp_use_50 + mode_tel_55 |
+                    comp_use_50 + arm_tel_55, 
+                  data = ncds) %>% 
+  tidy_model("comp_use_50")
+iv_model
+```
+
+The IV-2SLS estimate is `r format_estimate(iv_model)` points higher financial security for those with regular computer use. This is a stronger association than both the previous two results, suggesting results were biased *downwards* (i.e., towards the null) by the mixed-mode design and that the standard indicator method *increases* bias. The IV-2SLS result is our benchmark against which we will compare the counterfactual simulation results.
+
+### Basic Counterfactual Simulation {#sec-cs-basic}
+
+Next, we will perform the most straightforward possible counterfactual simulation. Specifically, we will assume that (1) we know the size of the mode effect with certainty and (2) that it operates additively for everyone in the telephone mode (e.g., causes a shift in the full distribution of `finance_situation_55`).
+
+We can inform the choice of such a mode effect by examining the large literature on mode effects, for instance, as compiled in the online [Mode Effects Database](https://cls-data.github.io/mode-effects-database/) which contains estimates from the 90 studies (>4000 estimates) reviewed in the [Tomova et al. (2026b)](https://osf.io/preprints/socarxiv/bc7qn_v1) systematic review of mode effects experiments conducted in general population samples. Here, we will assume a mode effect such that responses in telephone are 0.2 SD higher than they would have been had a participant responded by web instead. This choice is informed by two sources:
+
+1.  A mode effect of 0.17 SD (95% CI = 0.06, 0.28) was identified in a mode effects experiment of a similar single item measure of financial situation ([Wright et al., 2026](https://doi.org/10.31235/osf.io/r97ht_v1)) in web and in-person modes. Like web and telephone, a salient differences in these modes was participant anonymity.
+2.  Our wider reading of the literature that a mode effect of 0.2 SD is a reasonable rule of thumb to use for sensitive questions comparing anonymous and non-anonymous modes (see [Wright et al., 2024, Chap. 5](https://cls.ucl.ac.uk/wp-content/uploads/2024/11/Handling-mode-effects-in-the-CLS-cohort-studies-user-guide-final-November-2024.pdf)).
+
+The counterfactual simulation procedure is simple: we add some conditional logic to our code (here, an `ifelse()` function call) to adjust the `finance_situation_55` values for participants who responded via telephone, and then run the substantive regression model with this data. The code below shows how to do this. We first calculate the standard deviation of `finance_situation_55` among participants in one mode as the SD will be biased by the mode effect, otherwise.
+
+```{r}
+finance_situation_sd <- ncds %>%
+  filter(mode_tel_55 == 0) %>% # Filter to only one mode (web)
+  summarise(sd = sd(finance_situation_55, na.rm = TRUE)) %>% # Creates a new data.frame that summarises the tibble - i.e., a single value - SD
+  pull(sd) # Extracts the values from the column sd and returns as a vector (single value, in this case)
+
+ncds_sim <- ncds %>% # Create new tibble to avoid overwriting old one.
+  mutate( # mutate() adds a new column or overwrites an existing one
+    finance_situation_sim = ifelse(
+      mode_tel_55 == 0, # Logical condition
+      finance_situation_55, # Rule used for rows where condition true
+      finance_situation_55 - 0.2*finance_situation_sd  # Rule where condition false
+    )
+  )
+
+ncds_sim %>%  # Check correct rows overwritten
+  distinct(mode_tel_55, finance_situation_55, finance_situation_sim) %>%
+  arrange(mode_tel_55, finance_situation_55)
+
+cs_basic <- lm(finance_situation_sim ~ comp_use_50, 
+               data = ncds_sim) %>%
+  tidy_model("comp_use_50")
+cs_basic
+```
+
+Using counterfactual simulation, the association is `r format_estimate(cs_basic)` greater financial security, larger than the raw bivariate and indicator adjusted mode results and almost indistinguishable from the estimate obtained when using experimental assignment as an IV. The reason for this similarity is that the mode effect estimated with the IV was very close to 0.2 SD:
+
+```{r}
+ivreg(finance_situation_55 ~ comp_use_50 + mode_tel_55 |
+        comp_use_50 + arm_tel_55, 
+      data = ncds) %>% 
+  tidy_model("mode_tel_55") %>% # Extract results for mode_tel_55
+  mutate(
+    # '!!' is called the double-bang operator and ensures that an object external to the data.frame is used in the calculation (rather than a column with the same name, if one exists)
+    beta_std = beta / !!finance_situation_sd, # Standardize effect size
+    .before = 1
+  ) # Show beta_std as first column in output
+
+```
+
+### Fine-Net Approach {#sec-cs-fine-net}
+
+Next, we can use a fine-net of values to assess how results differ over a range of assumed mode effects sizes. We select a range that spans arguably plausible (0.1 - 0.3 SD) and implausible (0 SD or \> 0.4 SD) effect sizes. Though we expect the implausible effect sizes to be incorrect, using them can still provide useful information as, if similar substantive results continue to be observed, this shows results are likely robust to mode effects.
+
+The code is now more involved. We create a function, `run_finenet_sim()`, that takes a single input, `input_sd`, that is used to simulate counterfactual data, then performs the substantive analysis, and outputs the main result. We create a `tibble` containing a column with the fine-net input values and call the `run_finenet_sim()` function for each of these values in turn by calling `map()` within a `mutate()` function call. [`map()`](https://r4ds.hadley.nz/iteration.html) is a condensed way of writing loops in `R` - it allows one to call a function repeatedly with different input values used each time, returning the result as a `list` (an `R` data structure). In this case, `map()` loops over the values in the `input_sd` column.
+
+```{r}
+run_finenet_sim <- function(input_sd){
+  # Note an object called ncds_sim was created above. This will not overwrite it in the 'global environment' because it is created within the function and therefore only exists within the function's 'local environment'.
+  ncds_sim <- ncds %>% 
+    mutate(
+      finance_situation_sim = ifelse(
+        mode_tel_55 == 0,
+        finance_situation_55,
+        finance_situation_55 - !!input_sd*finance_situation_sd # input_sd is the argument passed to the function
+      )
+    )
+  
+  lm(finance_situation_sim ~ comp_use_50, 
+     data = ncds_sim) %>%
+    tidy_model("comp_use_50")
+}
+
+cs_fine <- tibble(input_sd = seq(from = 0, to = 0.5, by = 0.1)) %>% # seq() creates a sequence of numbers (in this case from 0 to 0.5 in steps of 0.1)
+  mutate(res = map(input_sd, run_finenet_sim)) %>% # Creates a "list-column" called res with the results of map(). map(input_sd, run_finenet_sim) passes the current value of input_sd to the first argument of run_finenet_sim()
+  unnest(res) 
+# unnest() 'explodes' the list column out so the columns within it became standard columns in the tibble. 
+# For more on list-columns see: https://r4ds.hadley.nz/rectangling.html
+print(cs_fine, n = Inf)
+```
+
+Even assuming an implausibly large mode effect (0.5 SD), the association is only roughly 50% greater in size and the broad qualitative interpretation is the same: regular computer users have greater financial security.
+
+Because the model is linear and the mode effect is a constant shift, the fine-net results can also be worked out without changing the data. Subtracting δ from telephone respondents' values lowers each group's mean by δ times the share of that group responding by telephone. So the coefficient on computer use changes by −δ times the difference in those shares, which is the coefficient on computer use from a regression of the telephone indicator on computer use.
+
+```{r}
+mode_share_diff <- ncds %>%
+  drop_na(finance_situation_55, comp_use_50) %>% # Same rows as used in the models above
+  lm(mode_tel_55 ~ comp_use_50, data = .) %>%
+  tidy_model("comp_use_50") %>%
+  pull(beta) # Difference in the proportion responding by telephone (regular vs. non-regular computer users)
+
+raw_model$beta - 0.2 * finance_situation_sd * mode_share_diff # Reproduces the counterfactual simulation estimate...
+cs_basic$beta                                                  # ...shown here
+
+raw_model$beta / (mode_share_diff * finance_situation_sd) # Telephone mode effect (in SDs) at which the corrected association would be zero
+```
+
+The first two numbers match. The last is the tipping point: a negative value means telephone respondents would need to report *lower* financial security than they would by web, by about 1 SD, for the association to disappear. That is the opposite direction to the mode effect we expect, and it is far larger than mode effects seen in experiments.
+
+### Incorporating Uncertainty
+
+An issue with the prior analyses is that we have not directly incorporated uncertainty in our beliefs about the size of the mode effect. This has been missing in three ways:
+
+1.  In @sec-cs-basic, we assumed a single value for the mode effect. In reality, mode effects estimates are calculated from samples and therefore subject to sampling variability. We can incorporate this estimation uncertainty by using the implied distribution of values for the mode effect, rather than its central value (i.e., a normal distribution defined by the coefficient and its standard error).
+2.  In @sec-cs-fine-net, we implicitly assumed all plausible values were equally plausible, but we may have reason to believe some values are more likely than others. We can incorporate this uncertainty by using a distribution of values for the mode effect, rather than (in effect) a uniform distribution.
+3.  In both cases, we have assumed findings from other studies transport to the present sample, and in reality we may be uncertain about that, too. 
+
+These are essentially the same problem: for both, we need to repeatedly draw from a distribution, where the distribution is informed by our beliefs about the mode effect. The first is straightforward, as we can use the coefficient and standard error from a single study to construct a normal distribution, whereas the second and third are more involved - see [Fox et al. (2021)](https://doi.org/10.1007/978-3-030-82673-4), for advice on converting beliefs into statistical distributions.
+
+For brevity, here we will characterise our uncertainty about the mode effect using a normal distribution with mean 0.2 and standard deviation 0.05. This implies that \~95% of the probability mass lies between \~0.1 and \~0.3 SD (i.e., 2 SD from the mean) and \~99.7% lies between \~0.05 SD and \~0.35 SD (i.e., 3 SD from the mean). It can be helpful to plot the distribution used to understand the claims it makes about the mode effect, how large it may be, and with what probability.
+
+Because we are now taking repeated draws, we will need to pool results to account for the uncertainty in the mode effects. To do this, we will bootstrap the NCDS data to incorporate sampling variation in the substantive estimate. An alternate option is to draw from the distribution implied by the standard error of the substantive estimate. We will use 1,000 replications - real analyses may use more.
+
+```{r}
+run_cs_dist <- function(seed){
+  set.seed(seed) # Set random seed for reproducibility
+  
+  sd_draw <- rnorm(1, mean = 0.2, sd = 0.05) # One random draw from a normal distribution with Mean  = 0.2 and SD = 0.05
+  
+  ncds_sim <- ncds %>%
+    sample_frac(size = 1, replace = TRUE) %>% # Bootstrap the data
+    mutate(
+      finance_situation_sim = ifelse(
+        mode_tel_55 == 0,
+        finance_situation_55,
+        finance_situation_55 - !!sd_draw*finance_situation_sd
+      )
+    )
+  
+  lm(finance_situation_sim ~ comp_use_50, 
+     data = ncds_sim) %>%
+    tidy_model("comp_use_50")
+}
+
+cs_dist <- map_dfr(1:1000, run_cs_dist) %>% # map_dfr() creates a tibble by joining map() results with bind_rows()
+  summarise(
+    estimate = mean(beta), # To pool results, we take the mean for the central estimate, ....
+    se = sd(beta), # and the standard deviation for the standard error,...
+    lci = quantile(beta, .025), # and the 2.5th...
+    uci = quantile(beta, .975) # and 97.5th percentiles to create a 95% confidence interval
+  ) %>%
+  rename(beta = estimate) # Had to use estimate = mean(beta) rather than beta = mean(beta) to avoid lci and uci lines being incorrect
+cs_dist
+```
+
+Note, the confidence intervals are slightly wider than those from the previous analyses, reflecting the additional uncertainty in the mode effect: `r format_estimate(cs_dist, 3)` vs. `r format_estimate(cs_basic, 3)`.
+
+### Heterogeneous Mode Effects
+
+So far, we have assumed that the mode effect is homogeneous across all NCDS participants. However, it is possible that mode effects are heterogeneous. For instance, they may differ by participant characteristics, such as sex ([Burkill et al., 2016](https://doi.org/10.1371/journal.pone.0147983)), or may be multiplicative rather than additive - i.e., be proportionate to the underlying latent value ([Pina-Sánchez et al., 2023](https://doi.org/10.1186/s40163-023-00192-5)).
+
+We can incorporate this heterogeneity by estimating the mode effect separately for different subgroups or making the mode effect a function of the observed value (e.g., correcting high financial security values more than low values). Below, we provide some simple code to do this that you may wish to adapt in your own work. Instead of `ifelse()`, we now use [`case_when()`](https://dplyr.tidyverse.org/reference/case-and-replace-when.html), which allows for multiple logical conditions to be specified in sequence. The logic of `case_when()` is: if, for a row, the first condition isn't met, the next one is tested, and so on, until all conditions are exhausted for that row.
+
+To produce a multiplicative mode effect, we first calculate the mean of `finance_situation_55` among telephone respondents and then use this to calculate a multiplicative factor that reduces the value of `finance_situation_55` for telephone respondents equal on average to the 0.2 SD used above.
+
+```{r}
+mean_tel <- ncds %>%
+  filter(mode_tel_55 == 1) %>%
+  summarise(mean = mean(finance_situation_55, na.rm = TRUE)) %>%
+  pull(mean)
+mult <- 1 - 0.2 * finance_situation_sd / mean_tel
+
+ncds_sim_hetero <- ncds %>%
+  mutate(
+    
+    # Different mode effect by sex
+    finance_situation_int = case_when(
+      mode_tel_55 == 0 ~ finance_situation_55,
+      female_55 == 0 ~ finance_situation_55 - 0.3*finance_situation_sd, # Assume different mode effect for males and females 
+      female_55 == 1 ~ finance_situation_55 - 0.1*finance_situation_sd # e.g., Men display greater mode effect than women
+    ),
+    
+    # Multiplicative mode effect
+    finance_situation_mult = ifelse(
+      mode_tel_55 == 0, 
+      finance_situation_55,
+      finance_situation_55 * mult # Reduce so on average the mode effect is 0.2 SD
+    ),
+    
+    # Affine mode effect (i.e., shift the mean and rescale the spread)
+    finance_situation_affine = ifelse(
+      mode_tel_55 == 0,
+      finance_situation_55,
+      (mean_tel - 0.2 * finance_situation_sd) + (finance_situation_55 - mean_tel) / 0.9 # Illustrative: telephone responses 10% less spread out than they would be by web
+    )
+  )
+
+ncds_sim_hetero %>%
+  group_by(mode_tel_55, female_55) %>%
+  sample_n(2) %>% # Get 2 random rows per mode x sex combination
+  ungroup() %>%
+  select(mode_tel_55, female_55, 
+         finance_situation_55, finance_situation_int, 
+         finance_situation_mult, finance_situation_affine) %>%
+  knitr::kable() # Display as a table
+
+cs_int <- lm(finance_situation_int ~ comp_use_50, 
+             data = ncds_sim_hetero) %>%
+  tidy_model("comp_use_50")
+cs_int
+
+cs_mult <- lm(finance_situation_mult ~ comp_use_50,
+              data = ncds_sim_hetero) %>%
+  tidy_model("comp_use_50")
+cs_mult
+
+cs_affine <- lm(finance_situation_affine ~ comp_use_50,
+                data = ncds_sim_hetero) %>%
+  tidy_model("comp_use_50")
+cs_affine
+```
+
+The affine version shifts the mean of telephone responses by 0.2 SD, as before, and also rescales their spread around the telephone mean. Here, for illustration, we assume telephone responses are 10% less spread out than they would have been by web (e.g., if responses cluster at the socially desirable end of the scale), so deviations from the mean are divided by 0.9. Mode experiments sometimes report the standard deviation in each mode, which could be used to choose a values for this parameter.
+
+Note, unmodelled heterogeneity is a general problem affecting many methods, including regression adjustment and IV. Bias depends on the source of the heterogeneity and the role of the variable one is correcting. When the corrected variable is the outcome of a linear model, it is enough that the average mode effect among telephone respondents is the same at every level of the variables in the model (here, computer use); variation between individuals that is unrelated to those variables does not bias the estimate (though it reduces precision). If the mode effect does vary with a variable in the model – e.g., by sex, in an analysis of sex differences – correcting with a single average mode effect can leave bias. When the corrected variable is used as an exposure or control variable, variation in the mode effect between individuals also acts as additional random measurement error and can lead to *regression dilution bias* ([Hutcheon et al., 2010](https://doi.org/10.1136/bmj.c2289)) or residual confounding.
+
+### Combining Results
+
+Finally, let's display the results together by appending the results together into a single `tibble` using `bind_rows()` and plotting with `ggplot2`.
+
+```{r}
+cs_comb <- bind_rows(
+  "Raw" = raw_model,
+  "Regression Adjustment" = ind_model,
+  "Basic CS" = cs_basic,
+  "Fine-Net CS" = cs_fine,
+  "CS with Uncertainty" = cs_dist,
+  "CS with Heterogeneity (Additive)" = cs_int,
+  "CS with Heterogeneity (Multiplicative)" = cs_mult,
+  "CS with Spread Effect" = cs_affine,
+  .id = "qba" # Add new column called qba to identify the source of each row
+) %>%
+  mutate(
+    qba = ifelse(qba == "Fine-Net CS", 
+                 glue("{qba} ({input_sd} SD)"), # Add the input_sd value to the label for Fine-Net CS (glue() creates strings from R objects and computations)
+                 qba) %>%
+      fct_inorder() # Ensure the order in the plot is the order they appear in the tibble (rather than alphabetical)
+  )
+
+ggplot(cs_comb) +
+  aes(x = qba, y = beta, ymin = lci, ymax = uci) + # Map columns in cs_comb to visual aesthetics (e.g., position on the y-axis will be determined by the beta column)
+  geom_hline(yintercept = 0, linetype = "dashed") + # Null line
+  geom_hline(yintercept = iv_model$beta, color = "red") + # IV-2SLS benchmark line
+  geom_pointrange() + # Display beta and confidence intervals
+  coord_flip() + # Flip axes
+  theme_bw() + # Thematic style
+  labs(x = "Model", # Attribute labelling
+       y = "Estimated Effect (95% CI)", 
+       title = "Counterfactual Simulation Results",
+       subtitle = "Red line is IV-2SLS estimate")
+```
+
+### Counterfactual Simulation for Binary Variables {#sec-cs-binary}
+
+Below, we provide the code for counterfactual simulation for binary variables. Recall from the paper that, for binary variables, counterfactual simulation can take three forms. If the binary variable is the outcome of a linear model, values in the misclassified mode can be rescaled; we show this after the MC-SIMEX extrapolation below. Misclassification can also be removed by recoding values using PPV and NPV, but these may need to be calculated separately for each group in the analysis (an involved process), so we do not show this here. Finally, we can *add* misclassification: i.e., we treat one mode as the gold standard and recode its values to mimic what would have been obtained if the other mode was used. We show this last option here, treating web as the gold standard, since anonymous reporting should not suffer from social-desirability under-reporting, so the counterfactual we simulate is a telephone-only survey.
+
+We will take the result from the [Wright et al. (2026, Table S2)](https://doi.org/10.31235/osf.io/r97ht_v1) web vs. in-person mode effects experiment that individuals in web are 13% more likely to report having financial difficulties, and assume this generalises to the present population and web vs. telephone setting. We will also ascribe the mode effect to lower sensitivity in the non-anonymous mode. Based on these assumptions, we assume sensitivity in telephone is 0.885 (i.e., `=1/1.13`).
+
+```{r}
+run_binary_sim <- function(seed){
+  set.seed(seed) # Set random seed for reproducibility
+  
+  ncds_sim <- ncds %>%
+    sample_frac(size = 1, replace = TRUE) %>%  # Bootstrap the data (i.e., 100% random sample with replacement)
+    mutate(
+      rand = runif(n()), # Create random value for each row
+      finance_difficulty_sim = case_when(
+        mode_tel_55 == 1 ~ finance_difficulty_55,
+        finance_difficulty_55 == 1 & rand > 0.885 ~ 0, # Misclassify 11.5% of true positives
+        TRUE ~ finance_difficulty_55
+      )
+    )
+  
+  lm(finance_difficulty_sim ~ comp_use_50, 
+     data = ncds_sim) %>%
+    tidy_model("comp_use_50")
+}
+
+cs_binary_sim <- map_dfr(1:1000, run_binary_sim) %>% # Binary counterfactual simulation results
+  summarise(estimate = mean(beta), # Same procedure to get statistics as above
+            se = sd(beta),
+            lci = quantile(beta, .025),
+            uci = quantile(beta, .975)) %>%
+  rename(beta = estimate)
+
+raw_binary_model <- lm(finance_difficulty_55 ~ comp_use_50, # Model not using counterfactual simulation
+                       data = ncds) %>% 
+  tidy_model("comp_use_50")
+
+mode_binary_model <- lm(finance_difficulty_55 ~ comp_use_50 + mode_tel_55, 
+                        data = ncds) %>%
+  tidy_model("comp_use_50")
+
+bind_rows("Raw (mixed modes)" = raw_binary_model,
+          "Regression adjustment (within mode)" = mode_binary_model,
+          "Binary CS (telephone-only survey)" = cs_binary_sim,
+          .id = "qba")
+```
+
+Counterfactual simulation gives an association of `r format_estimate(cs_binary_sim, 3)`, compared with `r format_estimate(raw_binary_model, 3)` without correction. Note, as we added misclassification to the web responses (rather than removing it from the telephone responses), this reflects our estimate of what we would have observed had everyone responded by telephone. It is not the association in a web-only survey as under-reporting is still present and now applies to everyone, but it is free of the bias that arose from mode selection. The telephone-only counterfactual is a useful target estimand if the aim is comparability with interviewer-administered data, such as earlier NCDS waves collected in person. But if the target is the association free of telephone under-reporting, misclassification must be removed rather than added: by rescaling (for a linear model like this one), by recoding with group-specific PPV and NPV, or by MC-SIMEX, which we turn to next.
+
+Unlike the continuous example, we do not use the embedded experiment as a benchmark here. For a binary outcome, the mode effect on the prevalence scale varies with prevalence (and thus with computer use), so the IV model would need mode interacted with computer use (and with any covariates). Adding this interaction would make the IV estimates imprecise.
+
+## Misclassification Simulation Extrapolation (MC-SIMEX)
+
+The Misclassification Simulation Extrapolation (MC-SIMEX; [Küchenhoff et al., 2006](https://doi.org/10.1111/j.1541-0420.2005.00396.x)) method is a generalization of the SIMEX method, which was originally developed for continuous variables ([Cook & Stefanski, 1994](https://doi.org/10.2307/2290994)). The idea is to simulate additional misclassification in the data and then extrapolate back to the case of no misclassification. We will take forward the example from the previous section: the association between computer use and financial difficulty. We will again assume that web is a gold-standard mode and that the telephone mode is subject to additional misclassification: our aim is to extrapolate to a single-mode web survey. Later, we will assume both modes are subject to misclassification and that we wish to extrapolate to a hypothetical survey with no misclassification whatsoever.
+
+There is a package for performing SIMEX analyses in `R` ([`simex`](https://wolfganglederer.github.io/simex/index.html)). However, we need to write bespoke code because we need to vary the level of misclassification by mode, which the package does not allow as far as we can tell. We will use the `expm` package to perform matrix exponentiation, which is required for the MC-SIMEX method to determine the extra misclassification to add to the data. The lack of off-the-shelf functionality means standard errors and confidence intervals will need to be constructed manually. This requires quite a bit of code to achieve, so we will first focus on showing how central estimates (i.e., beta coefficients) are produced and in the last subsection rework the code to obtain estimates of uncertainty (e.g., standard errors).
+
+### MC-SIMEX Procedure
+
+The first step in MC-SIMEX is to specify the misclassification matrix. For binary variables, this is a 2x2 matrix that specifies the probability of being classified as a case or non-case given true status. Below, we assume that:
+
+1.  Web is a gold-standard mode
+2.  Telephone is subject to misclassification due to social desirability bias (i.e., lower willingness to admit financial difficulty).
+3.  Using the [Wright et al. (2026, Table S2)](https://doi.org/10.31235/osf.io/r97ht_v1) mode effects experiment, sensitivity of the telephone is 0.885 (i.e., `=1/1.13`) and the specificity is 1 (i.e., no false positives).
+
+```{r}
+misclass_matrix <- matrix(
+  c(1, 1 - 1/1.13,
+    0, 1/1.13),
+  ncol = 2,
+  byrow = TRUE,
+  dimnames = list(c("Reported: Non-Case", "Reported: Case"),
+                  c("True: Non-Case", "True: Case"))
+)
+
+misclass_matrix
+```
+
+Next, we need to write a function that simulates additional misclassification in the data. The function will take two inputs: `k`, which determines the level of additional misclassification to simulate, and `b`, which specifies a random seed - for each level of misclassification, we run multiple simulations to account for simulation error (captured by varying `b`). `k` is used to exponentiate the misclassification matrix, which will allow us to progressively simulate additional misclassification.
+
+```{r}
+run_mcsimex <- function(k, b){
+  set.seed(b)
+  
+  misclass_y <- expm(k * logm(misclass_matrix)) # Perform matrix exponentiation to simulate additional misclassification
+  
+  ncds_sim <- ncds %>%
+    mutate(
+      rand_sim = runif(n()),
+      finance_difficulty_sim = case_when(
+        mode_tel_55 == 0 ~ finance_difficulty_55,
+        finance_difficulty_55 == 1 & rand_sim < misclass_y[1, 2] ~ 0, # As only sensitivity < 1, just need this one line.
+        TRUE ~ finance_difficulty_55
+      )
+    )
+  
+  lm(finance_difficulty_sim ~ comp_use_50, 
+     data = ncds_sim) %>%
+    tidy_model("comp_use_50")
+}
+```
+
+The same code would run with logistic regression if we replaced `lm(…)` with `glm(…, family = binomial)`.
+
+Now we can run the function for a range of `k` values with multiple simulations (`b`) for each value. We will then summarise the results to obtain the mean estimate for each level of `k`. To save time, we will just run 500 replications (`b`) per `k`. Note, we now use `map2_dfr()` as we need to loop over two inputs simultaneously (`b` and `k`).
+
+```{r}
+mcsimex_step1 <- expand_grid(k = seq(from = 0, to = 2.5, by = 0.25),
+                             b = 1:500) %>%
+  mutate(res = map2(k, b, run_mcsimex)) %>%
+  unnest(res)
+```
+
+Next, we can average over `b` to obtain the estimate for each level of `k` accounting for simulation uncertainty. We also create a new variable, `k_plus`, that is equal to `k + 1`. This will be used in the extrapolation step of the MC-SIMEX procedure.
+
+```{r}
+mcsimex_step2_input <- mcsimex_step1 %>%
+  group_by(k) %>% # Create summary statistics per-k
+  summarise(beta = mean(beta)) %>%
+  mutate(k_plus = k + 1)
+```
+
+Finally, we can fit an OLS regression model with (mean) estimate as the outcome and `k_plus` and `k_plus` squared added as predictors - the intercept in this model is equivalent to k=-1 - i.e., no misclassification. Other extrapolation functions could be used - and in practice, it makes sense to assess robustness to this choice - but quadratic is common and is flexible to accomodate non-linear changes in bias resulting from increasing levels of misclassification. The code below shows how to fit the model and extract the intercept - i.e, to obtain the MC-SIMEX estimate for the association between `comp_use_50` and `finance_difficulty_55`.
+
+```{r}
+mcsimex_mod <- lm(beta ~ k_plus + I(k_plus^2), mcsimex_step2_input) # Quadratic extrapolation function
+coef(mcsimex_mod)["(Intercept)"]
+```
+
+Plotting the result:
+
+```{r}
+mcsimex_extrapolate <- tibble(k_plus = seq(from = 0, to = 3.5, by = 0.001)) %>%
+  augment(mcsimex_mod, newdata = .) %>% # Get predicted values b(by implication) for each k = -1 to 2.5
+  mutate(extrapolate = ifelse(k_plus < 1, "Extrapolated", "Simulated"), # Add label for extrapolated vs. simulated values
+         k = k_plus - 1) 
+
+ggplot(mcsimex_extrapolate) +
+  aes(x = k) +
+  geom_hline(yintercept = mode_binary_model$beta,
+             color = "red", linetype = "dashed") +
+  annotate(geom = "text", label = "Regression Adjustment Estimate",
+           x = Inf, y = mode_binary_model$beta,
+           color = "red", hjust = 1, vjust = 1.5,
+           size = 9, size.unit = "pt") +
+  geom_line(aes(y = .fitted, color = extrapolate)) + # Add line for predicted values
+  geom_point(data = mcsimex_step2_input, aes(y = beta)) + # Add points for mean estimates
+  geom_point(data = mcsimex_extrapolate %>% filter(k_plus == 0), 
+             aes(y = .fitted), color = "red", size = 2) + # Add point for MC-SIMEX estimate
+  scale_color_manual(values = c("#CC79A7", "#0072B2")) + # Specify colours for the lines
+  theme_bw() + # Thematic styling
+  labs(x = "k", # Set element labels
+       y = "Estimated Effect",
+       color = "Type",
+       title = "MC-SIMEX Extrapolation",
+       subtitle = "Red point is the MC-SIMEX estimate (k = -1)")
+```
+
+The MC-SIMEX analysis suggests the association between computer use and financial difficulty is biased towards the null in the mixed-mode data, relative to a single-mode web survey. The MC-SIMEX estimate (`r formatC(unname(coef(mcsimex_mod)[1]), format = "f", digits = 3)`) is larger in magnitude than the uncorrected estimate, `r format_estimate(raw_binary_model, 3)`.
+
+Because the substantive model is linear and financial difficulty is the outcome, the MC-SIMEX result can be checked directly. Rescaling the values of telephone respondents gives a variable whose average is unbiased (formula shown in Section 3 of the article), so regressing it on computer use gives the association had everyone responded by web:
+
+```{r}
+sens_tel <- 1/1.13 # Telephone sensitivity
+spec_tel <- 1      # Telephone specificity (no false positives)
+
+rescale_binary <- ncds %>%
+  mutate(finance_difficulty_rescaled = ifelse(
+    mode_tel_55 == 1,
+    (finance_difficulty_55 - (1 - spec_tel)) / (sens_tel + spec_tel - 1), # Telephone answers rescaled; with no false positives this divides by sensitivity
+    finance_difficulty_55                                                  # Web answers unchanged
+  )) %>%
+  lm(finance_difficulty_rescaled ~ comp_use_50, data = .) %>%
+  tidy_model("comp_use_50")
+rescale_binary
+```
+
+The estimate is essentially the same as the MC-SIMEX estimate. Its confidence interval treats the sensitivity as known. Uncertainty in the sensitivity can be incorporated by drawing it from a distribution, as in the continuous example above. Rescaling works for a binary outcome in a linear model. In other cases, such as logistic regression or a misclassified exposure, MC-SIMEX saves calculating PPV and NPV for each group in the analysis.
+
+### NORmal To Anything (NORTA)
+
+In the above example, we have assumed one variable (`finance_difficulty_55`) was misclassified. In some analyses (e.g., assessing the causal effect of financial difficulty upon depression), we may expect multiple variables to be subject to mode effects. Performing MC-SIMEX for multiple misclassified variables is not simply a matter of just adding further `case_when()` calls to the simulation function as, by itself, this would implicitly assume that the misclassification in each variable is uncorrelated (conditional on mode). This is a strong assumption: for instance, if a person is motivated to misclassify as not having depression, they may also be more likely to be misclassified as not being in financial difficulty. The NORmal To Anything (NORTA; [Fox et al., 2021](https://doi.org/10.1007/978-3-030-82673-4)) method allows us to simulate correlated errors in multiple variables.
+
+Below we show code to create two correlated random uniform variables, which could be used across separate `case_when()` calls when creating multiple simulated variables. This can easily be extended to more than two variables by specifying a larger correlation matrix.
+
+```{r}
+rho <- 0.8 # Correlation between errors
+corr_matrix <- matrix(c(1, rho, rho, 1), nrow = 2)
+corr_matrix
+rand_norms <- mvrnorm(n = 1, mu = c(0, 0), Sigma = corr_matrix) # Simulate random normals with correlation rho
+rand_norms
+pnorm(rand_norms) # Transform onto 0-1 scale
+```
+
+### Recapitulating the 'Ground Truth'
+
+So far, we used MC-SIMEX to estimate the association had the data been collected by web only. In practice, measurements in every mode may be subject to misclassification, and we may wish to estimate the association had there been no misclassification whatsoever. We can adapt the code above by creating misclassification matrices for each mode, separately. Below, for illustrative purposes, we assume 4% misclassification (Scott Alexander's [Lizardman's Constant](https://slatestarcodex.com/2013/04/12/noisy-poll-results-and-reptilian-muslim-climatologists-from-mars/)) in web, both false positives and false negatives (e.g., due to inattention), and that telephone suffers the same issue plus the additional underreporting due to social desirability concerns (i.e., we multiply the sensitivity by 1/1.13). The code below shows how to create the misclassification matrices for each mode and adapts the `case_when()` statement to simulate misclassification. For brevity, we do not run the rest of the code to perform the full MC-SIMEX analysis with this data.
+
+```{r}
+missclass_matrix_web <- matrix(
+  c(0.96, 0.04,
+    0.04, 0.96),
+  ncol = 2,
+  byrow = TRUE,
+  dimnames = list(c("Reported: Non-Case", "Reported: Case"),
+                  c("True: Non-Case", "True: Case"))
+)
+missclass_matrix_web
+
+missclass_matrix_tel <- matrix(
+  c(0.96, 1 - (0.96 * 1/1.13),
+    0.04, 0.96 * 1/1.13),
+  ncol = 2,
+  byrow = TRUE,
+  dimnames = list(c("Reported: Non-Case", "Reported: Case"),
+                  c("True: Non-Case", "True: Case"))
+)
+missclass_matrix_tel
+
+run_mcsimex_ground_truth <- function(k, b){
+  set.seed(b)
+  
+  missclass_matrix_web_y <- expm(k * logm(missclass_matrix_web))
+  missclass_matrix_tel_y <- expm(k * logm(missclass_matrix_tel))
+  
+  ncds_sim <- ncds %>%
+    mutate(
+      rand_sim = runif(n()),
+      finance_difficulty_sim = case_when(
+        mode_tel_55 == 0 & finance_difficulty_55 == 1  & rand_sim < missclass_matrix_web_y[1, 2] ~ 0,
+        mode_tel_55 == 0 & finance_difficulty_55 == 0 & rand_sim < missclass_matrix_web_y[2, 1] ~ 1,
+        mode_tel_55 == 1 & finance_difficulty_55 == 1  & rand_sim < missclass_matrix_tel_y[1, 2] ~ 0,
+        mode_tel_55 == 1 & finance_difficulty_55 == 0 & rand_sim < missclass_matrix_tel_y[2, 1] ~ 1,
+        TRUE ~ finance_difficulty_55
+      )
+    )
+  
+  lm(finance_difficulty_sim ~ comp_use_50, 
+     data = ncds_sim) %>%
+    tidy_model("comp_use_50")
+}
+```
+
+### Variance Estimation
+
+In this section, we expand the MC-SIMEX code above to also include steps to estimate uncertainty in the MC-SIMEX estimates. We will use the Jackknife variance. Effectively, this repeats the MC-SIMEX extrapolation procedure to estimate variance when misclassification is added, netting out simulation error. More detail on this can be found by reading the original [Küchenhoff et al. (2006)](https://doi.org/10.1111/j.1541-0420.2005.00396.x) MC-SIMEX paper and perusing the code and documentation for the `mcsimex()` function from the `simex` package. (Note, [Küchenhoff et al., 2006](https://doi.org/10.1111/j.1541-0420.2005.00396.x), also describe a bootstrap method that can be used to incorporate uncertainty in the misclassification matrix.)
+
+```{r}
+mcsimex_step2_input_withvar <- mcsimex_step1 %>%
+  group_by(k) %>%
+  summarise(
+    estimate = mean(beta), # Mean point estimate across replications (as before)
+    naive_var = mean(se^2), # Average of the B model-based variances
+    sim_var = var(beta), # Variance of the B point estimates (simulation noise)
+    jack_var = naive_var - sim_var # Jackknife variance: naive variance, net of simulation noise
+  ) %>%
+  rename(beta = estimate) %>% # Renamed to avoid using incorrect beta in sim_var = var(beta)
+  mutate(k_plus = k + 1)
+
+mcsimex_step2_input_withvar
+```
+
+```{r}
+mcsimex_beta_mod <- lm(beta ~ k_plus + I(k_plus^2), # Extrapolation for the point estimate
+                       data = mcsimex_step2_input_withvar)
+mcsimex_var_mod <- lm(jack_var ~ k_plus + I(k_plus^2), # Extrapolation for the variance
+                      data = mcsimex_step2_input_withvar)
+
+mcsimex_estimate <- coef(mcsimex_beta_mod)["(Intercept)"] # Extrapolated beta at k_plus = 0
+mcsimex_variance <- coef(mcsimex_var_mod)["(Intercept)"] # Extrapolated variance at k_plus = 0
+mcsimex_se <- sqrt(mcsimex_variance) # Standard error is square root of variance (i.e. SD) of estimator
+
+# Display results into tidy_model() format used before
+mcsimex_res <- tibble(
+  beta = mcsimex_estimate,
+  se = mcsimex_se,
+  lci = beta - qnorm(0.975) * se, # Wald-type 95% confidence interval
+  uci = beta + qnorm(0.975) * se
+)
+mcsimex_res
+```
+
+```{r}
+mcsimex_curve <- tibble(k_plus = seq(from = 0, to = 3.5, by = 0.001)) %>%
+  mutate(
+    .fitted = predict(mcsimex_beta_mod, newdata = .), # Predicted beta at each k_plus
+    fitted_var = predict(mcsimex_var_mod, newdata = .), # Predicted variance at each k_plus
+    fitted_se = sqrt(pmax(fitted_var, 0)), # This guards against predicted variance being below 0, which can happen due to jack_var < 0
+    lci = .fitted - qnorm(0.975) * fitted_se,
+    uci = .fitted + qnorm(0.975) * fitted_se,
+    extrapolate = ifelse(k_plus < 1, "Extrapolated", "Simulated") # Label, as before
+  )
+
+ggplot() +
+  aes(x = k_plus) +
+  geom_ribbon(data = mcsimex_curve,
+              aes(ymin = lci, ymax = uci, fill = extrapolate), 
+              alpha = 0.2) +
+  geom_jitter(data = mcsimex_step1 %>% mutate(k_plus = k + 1) %>% filter(k > 0),
+              aes(y = beta, group = k_plus),
+              alpha = 0.05, color = "#0072B2",
+              height = 0) +
+  geom_line(data = mcsimex_curve,
+            aes(y = .fitted, color = extrapolate)) +
+  geom_point(data = mcsimex_step2_input_withvar, aes(y = beta)) +
+  geom_point(data = mcsimex_curve %>% filter(k_plus == 0), 
+             aes(y = .fitted), color = "red", size = 2) +
+  scale_x_continuous(labels = \(x) as.numeric(x) - 1,
+                     breaks = c(0:3, 3.5)) +
+  scale_y_continuous(labels = \(x) round(100 * x)) +
+  scale_color_manual(values = c("#CC79A7", "#0072B2")) +
+  scale_fill_manual(values = c("#CC79A7", "#0072B2")) +
+  theme_minimal() +
+  theme(legend.position = "bottom",
+        axis.text = element_text(size = 9),
+        axis.title = element_text(size = 10),
+        axis.title.y = element_text(angle = 0, vjust = 0.5)) +
+  labs(x = "k",
+       color = "Type",
+       fill = "Type",
+       y = "pp.\nDifference\nin Financial\nDifficulty\n(+ 95% CIs)",
+       title = "MC-SIMEX Extrapolation with 95% Confidence Intervals")
+```
+
+## Simple Sensitivity Analysis
+
+We will now move on to showing how to perform [VanderWeele & Li (2019)](https://doi.org/10.1093/aje/kwz133)-type simple sensitivity analysis to assess potential bias from mode effects. We will use a different example and dataset to the previous sections. Though we have access to (and use) record-level data, one advantage of the simple sensitivity analysis method is that it uses summary statistics, which in practice may be all one has access to (e.g., where one wishes to assess bias in already published work).
+
+### Empirical Example
+
+To demonstrate the simple sensitivity analysis, we will [use data](http://doi.org/10.5255/UKDA-SN-5545-11) from the Age 25y wave of Next Steps, which used a web → telephone → face-to-face (F2F) sequential mixed-mode design. Next Steps is a longitudinal cohort study that tracks the lives of \~16,000 young people. Cohort members were recruited while in Year 9 of secondary school (age 13/14y) in England in 2003/04 and have been surveyed intermittently since. For further background, see cohort profiles ([Calderwood & Sanchez, 2016](https://doi.org/10.5334/ohd.16); [Wu et al., 2024](https://doi.org/10.1093/ije/dyae152)).
+
+![Causal Directed Acyclic Graph for Sex & Mental Health Analysis](images/ns-dag-sex.png){#fig-ns-dag-sex}
+
+For the example, we will assess the potential for bias in the association between sex (`female`; binary: 1 = female or 0 = male) and having a reported longstanding mental health condition (`mh_cond`: binary, 1 = yes, 0 = no). This is a descriptive question - i.e., how much does the prevalence of reported longstanding mental health conditions differ between females and males? It may differ for many substantive reasons, but if part of the difference is due to mode effects combined with mode selection, our estimate of it will be biased. 
+
+Our assumptions about the data are encoded in the @fig-ns-dag-sex. Specifically:
+
+- Mental health conditions were measured as part of the interview (directly to an interviewer in face-to-face and telephone, but anonymous in web) and based on previous results - e.g., [Goodman et al. (2022)](https://doi.org/10.1111/rssa.12786) and [Wright et al. (2026)](https://doi.org/10.31235/osf.io/r97ht_v1) - we expect this may be subject to a mode effect, such that there is underreporting (i.e., lower sensitivity) in the non-anonymous (in-person and telephone) modes.
+- Sex was recorded earlier in the survey in single modes and should not be subject to a mode effect. However, we expect (and can observe directly) that it is related to mode selection.
+
+```{r}
+#| cache.extra: tools::md5sum("next_steps.Rds")
+next_steps <- readRDS("next_steps.Rds")
+next_steps %>% 
+  tabyl(
+    female, # Row
+    web_mode, # Column 
+  ) %>%
+  adorn_percentages("row") %>%
+  adorn_title(
+    row_name = "female",
+    col_name = "web mode"
+  )
+
+p_web_male <- mean(next_steps$web_mode[next_steps$female == 0])
+p_web_female <- mean(next_steps$web_mode[next_steps$female == 1])
+```
+
+`r format_prop(p_web_female)` of females responded via web, but only `r format_prop(p_web_male)` of males did.
+
+Thus, we anticipate there to be measurement error in `mh_cond` and it to be differential with respect to sex, due to the relationship between sex and mode of response - females being more likely to appear in the mode in which mental health conditions are more likely to be reported.
+
+### Observed Sex Inequalities in Mental Health Conditions
+
+Before progressing, let's estimate the association between sex and mental health conditions on the risk ratio scale required by the [VanderWeele & Li (2019)](https://doi.org/10.1093/aje/kwz133) method. We will use a log-binomial model, exponentiating the coefficients to get the risk ratio and confidence intervals.
+
+```{r}
+rr_sex <- glm(mh_cond ~ female, 
+              family = binomial(link = "log"), 
+              data = next_steps) %>%
+  tidy_model("female", exponentiate = TRUE)
+rr_sex
+```
+
+Females have a `r format_prop(rr_sex$beta - 1)` (95% CI = `r format_prop(rr_sex$lci - 1)`, `r format_prop(rr_sex$uci - 1)`) higher prevalence of *reported* mental health conditions than males.
+
+### Performing the Simple Sensitivity Analysis
+
+In their analysis of the Age 55y NCDS mode effects experiment, [Goodman et al. (2022, Table 9)](https://doi.org/10.1111/rssa.12786) estimate that responding by web rather than telephone increased reporting of depression, emotional or psychiatric problems by 3 percentage points, from a base of 13% in the telephone-only arm: a relative increase of roughly 23% (our calculation: 0.03/0.13). We will assume this generalises to the Next Steps sample and to the web vs. in-person comparison, and that it reflects greater sensitivity in the web mode rather than differences in specificity.
+
+[VanderWeele & Li (2019, Theorem 1)](https://doi.org/10.1093/aje/kwz133) show that, if the true risk ratio ≥ 1, its value is at least as large as the observed risk ratio divided by the larger of the ratio of sensitivities and the ratio of false-positive probabilities. A corollary of this is that, for differential misclassification to completely explain away an observed risk ratio, either the ratio of sensitivities or false-positive probabilities must be at least as large as the observed risk ratio. Assuming differential measurement error according to sex is due to differences in mode selection, the sensitivity rate according to sex can be calculated with the following equation:
+
+::: {style="overflow-x: auto;"}
+$$\small
+\begin{aligned}
+\text{Sensitivity}(\text{Mental Health} \mid \text{Sex} = s) &= P(\text{Mental Health}^* = 1 \mid \text{Mental Health} = 1, \text{Sex} = s) \\
+&= P(\text{Mental Health}^* = 1 \mid \text{Mental Health} = 1, \text{Mode} = \text{Web}) \cdot P(\text{Mode} = \text{Web} \mid \text{Sex} = s) \\
+&\quad + P(\text{Mental Health}^* = 1 \mid \text{Mental Health} = 1, \text{Mode} = \text{Tel/F2F}) \cdot P(\text{Mode} = \text{Tel/F2F} \mid \text{Sex} = s)
+\end{aligned}$$
+:::
+
+We can calculate these using the mode selection probabilities observed in the data and using the [Goodman et al. (2022)](https://doi.org/10.1111/rssa.12786) estimate:
+
+- Assumptions:
+- Sensitivity in Web = 1 (i.e., no misclassification)
+- Sensitivity in Tel/F2F = 0.813 (i.e., 1/1.23)
+- Observations:
+- P(Mode = Web \| Sex = Female) = `r round(p_web_female, 3)`
+- P(Mode = Web \| Sex = Male) = `r round(p_web_male, 3)`
+
+```{r}
+calculate_sensitivity_sex <- function(p_web, sens_telf2f){
+  (1 * p_web) + (sens_telf2f * (1 - p_web))
+}
+
+calculate_sensitivity_sex(p_web_female, 1/1.23) # Female
+calculate_sensitivity_sex(p_web_male, 1/1.23) # Male
+calculate_sensitivity_sex(p_web_female, 1/1.23) / calculate_sensitivity_sex(p_web_male, 1/1.23) # Ratio of sensitivities
+```
+
+The ratio of sensitivities (1.02) is small and far below the observed risk ratio of `r round(rr_sex$beta, 2)`. It is also far below the lower confidence limit of `r round(rr_sex$lci, 2)`. This suggests that the observed association between sex and mental health cannot be explained by differential misclassification due to mode effects if the difference in sensitivity according to mode is as small as that observed in the Age 55y NCDS mode effects experiment.
+
+We can also ask how much of the association this mode effect could explain. Using [VanderWeele & Li (2019, Theorem 1)](https://doi.org/10.1093/aje/kwz133), dividing the observed risk ratio by the ratio of sensitivities gives a lower bound on the true risk ratio (assuming the ratio of false-positive probabilities is 1):
+
+```{r}
+sens_ratio_goodman <- calculate_sensitivity_sex(p_web_female, 1/1.23) / calculate_sensitivity_sex(p_web_male, 1/1.23)
+rr_sex$beta / sens_ratio_goodman # Lower bound on the true risk ratio
+```
+
+The true risk ratio would be at least `r round(rr_sex$beta / sens_ratio_goodman, 2)`, so a mode effect of this size would explain very little of the observed association.
+
+### Extending the Simple Sensitivity Analysis
+
+There are several ways we could extend this analysis to explore the robustness of our conclusions. First, as above, we could make an implausible assumption about the size of the mode effect. For instance, repeating the analysis assuming sensitivity of just 50% in Tel/F2F modes, we get the following ratio of sensitivities:
+
+```{r}
+calculate_sensitivity_sex(p_web_female, 0.5) / calculate_sensitivity_sex(p_web_male, 0.5)
+```
+
+This is again smaller than the observed risk ratio of `r round(rr_sex$beta, 2)` as well as the lower confidence limit of `r round(rr_sex$lci, 2)`. This suggests that even with a very large mode effect, it would be impossible to explain away the observed association.
+
+Another option is to instead ask what level of mode effect would be required to explain away the observed association. We can calculate this by back-transforming the equation `RR = Sens(Female) / Sens(Male)` and solving for `Sens(Tel/F2F)`, given the observed risk ratio and the mode selection probabilities. Below we do this for the point estimate and lower confidence limit of the observed risk ratio:
+
+```{r}
+rr_to_sensitivity <- function(rr){
+  # rr = (p_web_female * 1 + (1-p_web_female) * sens_tel) / 
+  #           (p_web_male * 1 + (1-p_web_male) * sens_tel)
+  # This solves to:
+  numerator <- p_web_female - p_web_male * rr
+  denominator <- p_web_female - p_web_male * rr + rr - 1
+  numerator / denominator
+}
+rr_to_sensitivity(rr_sex$beta)
+rr_to_sensitivity(rr_sex$lci)
+```
+
+A negative sensitivity value is conceptually impossible. This means, given the level of mode selection, it would be impossible for the mode effect to explain the result. The value for the lower confidence limit is positive (requires Sens(Tel/F2F) = `r round(rr_to_sensitivity(rr_sex$lci), 2)`) but is very small, implying `r format_prop(1 - rr_to_sensitivity(rr_sex$lci))` underreporting of mental health conditions, and unlikely in practice.
+
+Assuming zero sensitivity in the non-anonymous modes, the ratio of sensitivities would just be the ratio of prevalence of web mode:
+
+```{r}
+calculate_sensitivity_sex(p_web_female, 0) / calculate_sensitivity_sex(p_web_male, 0)
+p_web_female/p_web_male
+```
+
+This is the largest bias the observed mode selection could produce, however strong the mode effect. Again this is below the observed risk ratio of `r round(rr_sex$beta, 2)`: even in this extreme case, the true risk ratio would be at least `r round(rr_sex$beta / (p_web_female / p_web_male), 2)` [(VanderWeele & Li, 2019, Theorem 1)](https://doi.org/10.1093/aje/kwz133). 
+
+We can visualise the relationship between the mode effect and bias in the observed association. The plot below shows the relationship and again confirms that the observed association cannot be explained by differential misclassification due to mode effects, even with a very large mode effect.
+
+```{r}
+calc_sens_sex_ratio <- function(p_web_female, p_web_male, sens_telf2f){
+  calculate_sensitivity_sex(p_web_female, sens_telf2f) / calculate_sensitivity_sex(p_web_male, sens_telf2f) 
+}
+
+tibble(sens_telf2f = seq(from = 1, to = 0.01, by = -0.01)) %>%
+  mutate(sens_ratio = calc_sens_sex_ratio(p_web_female, p_web_male, sens_telf2f),
+         sens_mode = 1/sens_telf2f) %>%
+  ggplot() +
+  aes(x = sens_mode, y = sens_ratio) +
+  annotate(geom = "point",
+           x = 1.23, y = calc_sens_sex_ratio(p_web_female, p_web_male, 1/1.23),
+           color = "black") +
+  annotate(geom = "text", label = "Goodman et al. (Mode Effect Ratio of Sensitivities = 1.23)",
+           x = 1.23, y = calc_sens_sex_ratio(p_web_female, p_web_male, 1/1.23),
+           color = "black", hjust = -0.1,
+           size = 9, size.unit = "pt") +
+  geom_hline(yintercept = rr_sex$beta,
+             color = "red", linetype = "dashed") +
+  annotate(geom = "text", label = "Observed RR",
+           x = Inf, y = rr_sex$beta,
+           color = "red", hjust = 1, vjust = 1.5,
+           size = 9, size.unit = "pt") +
+  geom_hline(yintercept = rr_sex$lci,
+             color = "red", linetype = "dashed") +
+  annotate(geom = "text", label = "Observed Lower Confidence Limit",
+           x = Inf, y = rr_sex$lci, 
+           color = "red", hjust = 1, vjust = -0.5, 
+           size = 9, size.unit = "pt") +
+  geom_hline(yintercept = calc_sens_sex_ratio(p_web_female, p_web_male, 0),
+             color = "blue", linetype = "dashed") +
+  annotate(geom = "text", label = "Maximum Bias at Observed Mode Selection",
+           x = Inf, y = calc_sens_sex_ratio(p_web_female, p_web_male, 0), 
+           color = "blue", hjust = 1, vjust = -0.5, 
+           size = 9, size.unit = "pt") +
+  geom_line() +
+  scale_x_log10() +
+  labs(x = "Mode Effect Ratio of Sensitivities (Web to Interviewer-Led Modes)",
+       y = "Sensitivity Ratio (Female to Male)") +
+  theme_minimal()
+```
+
+We could also relax the assumption that the mode effect is the same for both sexes. For instance, we could assume that only males under-report mental health problems in non-anonymous modes, so that sensitivity among females is 1 in every mode. For this to be consistent with the 23% difference implied by Goodman et al.'s ([2022](https://doi.org/10.1111/rssa.12786)) estimate for both sexes combined, the shortfall in sensitivity among males must equal the overall shortfall (1 − 1/1.23) divided by males' share of true cases.
+
+```{r}
+rr_pooled <- 1.23
+share_cases_male <- 0.5 # Males' share of true cases: 0.5 if equal numbers of men and women 
+sens_male <- 1 - (1 - 1/rr_pooled) / share_cases_male
+sens_male
+```
+
+This implies a sensitivity of `r round(sens_male, 3)` among males in telephone/F2F, a ratio between men and women of `r round(1/sens_male, 2)`. 
+
+```{r}
+ratio_male_only <- calculate_sensitivity_sex(p_web_female, 1) / calculate_sensitivity_sex(p_web_male, sens_male)
+ratio_male_only
+```
+
+Assuming only men under-report in telephone/F2F, The ratio of sensitivities according to mode is now `r round(ratio_male_only, 2)`, much larger than when both sexes were assumed to under-report (1.02). The ratio is still below the observed risk ratio of `r round(rr_sex$beta, 2)`, but it is above the lower confidence limit of `r round(rr_sex$lci, 2)`. So if it is only males that under-report in telephone/F2F, a mode effect consistent with Goodman et al. ([2022](https://doi.org/10.1111/rssa.12786)) would be enough for the confidence interval to include the null.
+
+So far we have plugged in the share of each sex responding by web. Strictly, what matters is the share of each sex's *true cases* responding by web. The two differ will differ if people with a mental health condition favour one mode. We could explore the consequences of such selection by varying the share of true cases responding by web. In practice, we may need to vary mode selection parameters anyway because the level of mode selection may be unknown - for instance, we may only have published summary statistics and will not know the level of mode selection if this had not been reported.
+
+Accordingly, we can repeat the simple sensitivity analysis for a range of plausible mode selection values to assess how strong the mode selection would need to be to explain away the observed association. At the extreme, we could assume complete mode selection as a strong test of robustness to bias from the mixed-mode design (e.g., assume all females respond via web and all males respond via telephone/F2F). In fact, when we do this, the ratio of sensitivities would just be the assumed mode effect (e.g., 1.23):
+
+```{r}
+calculate_sensitivity_sex(1, 1/1.23) / calculate_sensitivity_sex(0, 1/1.23) # Ratio of sensitivities
+```
+
+In this example, even with complete mode selection, the ratio of sensitivities (1.23) is still below the observed risk ratio of `r round(rr_sex$beta, 2)`. Together with more plausible assumptions, this suggests mode effects that are the same for each sex do not generate large biases in the observed association between sex and reported mental health conditions in the Age 25y Next Steps sample. A mode effect that differs by sex could cause large bias, however, as the male-only scenario above shows.
+
+## Acknowledgements {#sec-data-software}
+
+### Data
+
+We use the following data, available from the UK Data Service:
+
+::: {.csl-bib-body .hanging-indent}
+::: {.csl-entry}
+National Child Development Study: Age 50, Sweep 8, 2008-2009, UK Data Service (SN 6137). https://doi.org/10.5255/UKDA-SN-6137-2
+:::
+
+::: {.csl-entry}
+National Child Development Study: Age 55, Sweep 9, 2013, UK Data Service (SN 7669). https://doi.org/10.5255/UKDA-SN-7669-1
+:::
+
+::: {.csl-entry}
+Next Steps: Sweeps 1-9, 2004-2023, UK Data Service (SN 5545). https://doi.org/10.5255/UKDA-SN-5545-11
+:::
+:::
+
+We thank the cohort members of the National Child Development Study and Next Steps for their time. The Economic and Social Research Council funds the Centre for Longitudinal Studies (CLS) Resource Centre (ES/W013142/1), which provides core support for the CLS cohort studies. Neither CLS nor the UK Data Service bears any responsibility for our analysis or interpretation of these data.
+
+### Funding
+
+This work was funded as part of Survey Futures, a project funded by the Economic and Social Research Council (ES/X014150/1). The UCL Centre for Longitudinal Studies is supported by the Economic and Social Research Council (ES/W013142/1).
+
+### Software
+
+This document was rendered with Quarto 1.8.27. We used the following software:
+
+```{r}
+#| include: false
+#| cache: false
+pkgs <- c("base", "tidyverse", "broom", "skimr", "janitor", "glue",
+          "expm", "MASS", "AER", "knitr")
+bib <- unlist(lapply(pkgs, function(p) {
+  b <- citation(p)[1]                    # each package's preferred reference
+  b$key <- paste0("R-", p)
+  b$title <- paste0("{", b$title, "}")   # keep the title's capitals
+  toBibtex(b)
+}))
+writeLines(bib, "packages.bib")
+```
+
+::: {#refs}
+:::
+
+```{r}
+#| cache: false
+sessionInfo() # Versions of R and the packages used to render this document
+```
