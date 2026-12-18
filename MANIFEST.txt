@@ -1,26 +1,45 @@
+The walkthrough can be viewed online at https://ljwright.github.io/qba-mode-effects/
+
+File: walkthrough.html
+  Description: .html file containing the QBA walkthrough.
+
+File: walkthrough.qmd
+  Description: Quarto document used to create walkthrough.html. Opening this in RStudio will allow you to run the code in the .html file (once the data have been created; see below).
+
 File: 01_data_cleaning.R
-  Description: Script used to create the cleaned version of the Next Steps Age 25y data (next_steps.Rds)and NCDS data (nods.Rds).
+  Description: Script used to create the cleaned NCDS data (ncds.Rds) and Next Steps Age 25y data (next_steps.Rds) from the raw UK Data Service files.
 
 File: 02_paper_items.R
   Description: Script used to perform and present (e.g., plots) the worked examples in the manuscript.
 
 File: Mode Effects QBA Walkthrough.Rproj
   Description: R Project file. Double clicking this will open RStudio (if installed) and set the working directory to the current folder.
- 
-File: ncds.Rds
-  Description: Cleaned version of NCDS Age 50-55y data used in the QBA walkthrough.
-  
-File: next_steps.Rds
-  Description: Cleaned version of Next Steps Age 25y data used in the QBA walkthrough.
-  
-File: walkthrough.html
-  Description: .html file containing the QBA walkthrough.
-  
-File: walkthrough.qmd
-  Description: Quarto document used to create walkthrough.html. Opening this in RStudio will allow you to run the code in the .html file.
-  
+
+File: packages.bib
+  Description: References for the R packages used, cited in walkthrough.html.
+
+File: title-block.html
+  Description: Template used to format the title block of walkthrough.html.
+
+File: index.html
+  Description: Redirects the GitHub Pages site to walkthrough.html.
+
 Folder: images/
-  Description: Images used in the walkthrough.html and the reporting of the worked examples in the main manuscript
+  Description: Images used in walkthrough.html and in the reporting of the worked examples in the main manuscript.
 
 Folder: walkthrough_files/
-  Description: Files used to render the walkthrough.html
+  Description: Files used to display walkthrough.html (figures, styles and scripts).
+
+Data (not included):
+  The data cannot be redistributed, so ncds.Rds and next_steps.Rds are not in this repository. The raw data can be downloaded from the UK Data Service:
+    - National Child Development Study: Age 50, Sweep 8, 2008-2009 (SN 6137). https://doi.org/10.5255/UKDA-SN-6137-2
+    - National Child Development Study: Age 55, Sweep 9, 2013 (SN 7669). https://doi.org/10.5255/UKDA-SN-7669-1
+    - Next Steps: Sweeps 1-9, 2004-2023 (SN 5545). https://doi.org/10.5255/UKDA-SN-5545-11
+
+  To recreate the cleaned data, run 01_data_cleaning.R. The script finds the raw Stata (.dta) files using two variables set in a .Renviron file in this folder:
+    - ncds_fld: folder containing 50y/ncds_2008_followup.dta and 55y/ncds_2013_flatfile.dta
+    - ns_fld: folder containing ns8_2015_main_interview.dta
+  For example:
+    ncds_fld=C:/Data/NCDS
+    ns_fld=C:/Data/Next Steps
+  Restart R after creating or editing .Renviron.
