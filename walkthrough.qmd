@@ -1,5 +1,5 @@
 ---
-title: "Quantitative Bias Analysis for Handling Mode Effects: Walkthrough"
+title: "Quantitative Bias Analysis for Survey Mode Effects: Walkthrough"
 author: 
   - name: "Liam Wright"
     email: liam.wright@ucl.ac.uk
